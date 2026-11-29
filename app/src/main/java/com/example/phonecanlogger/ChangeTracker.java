@@ -24,7 +24,7 @@ public class ChangeTracker {
         }
     }
 
-    private final Map<Long, IdState> states = new HashMap<>();
+    private final Map<String, IdState> states = new HashMap<>();
 
     /** Returns true if at least one bit differs from the previous frame with this ID. */
     public boolean update(FrameRow row, long nowMs) {

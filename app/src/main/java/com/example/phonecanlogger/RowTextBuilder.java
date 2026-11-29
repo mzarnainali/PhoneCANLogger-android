@@ -59,11 +59,19 @@ public class RowTextBuilder {
                 }
             }
         } else {
+            // 8 bytes per line, so long messages line up under the B0..B7 column titles.
+            // The count (x5) goes at the end of the first line.
+            int firstLineEnd = Math.min(row.length, FrameRow.BYTES_PER_LINE);
             for (int i = 0; i < row.length; i++) {
-                appendSeparator(text, i);
+                if (i > 0 && i % FrameRow.BYTES_PER_LINE == 0) {
+                    text.append("\n").append(FrameRow.continuationPrefix(i));
+                } else {
+                    appendSeparator(text, i);
+                }
                 appendCell(text, row.byteText(i), isShadedByte(i), row.byteState(i, nowMs));
+                if (showCount && i == firstLineEnd - 1) text.append("  x").append(String.valueOf(row.count));
             }
-            if (showCount) text.append("  x").append(String.valueOf(row.count));
+            if (showCount && row.length == 0) text.append("x").append(String.valueOf(row.count));
         }
         return text;
     }

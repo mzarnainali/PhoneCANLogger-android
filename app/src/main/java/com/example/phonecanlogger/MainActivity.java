@@ -44,7 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * A small "SavvyCAN on your phone": connect to a GVRET / ESP32RET board by IP address,
  * watch the CAN frames live, and log them to a CSV file in Downloads.
  *
- * Features: auto scroll, overwrite mode (one line per ID), ID filter, and colours that show
+ * Features: auto scroll, overwrite mode (one line per ID; diagnostic messages such as Mode 22
+ * are joined into one complete line per request / response), ID filter, and colours that show
  * which bits changed (red = changed in the last 5 seconds, blue = changed earlier).
  * The filter applies to both the screen and the log file.
  */
@@ -89,9 +90,12 @@ public class MainActivity extends Activity {
 
     // --- what the list shows (only touched on the UI thread) ---
     private final List<FrameRow> appendRows = new ArrayList<>();                // normal mode
-    private final TreeMap<Long, FrameRow> latestByKey = new TreeMap<>();        // overwrite mode
+    private final TreeMap<String, FrameRow> latestByKey = new TreeMap<>();      // overwrite mode
 
     private final FrameFilter filter = new FrameFilter();
+
+    // Joins multi-frame diagnostic messages (Mode 22 etc.) in overwrite mode (UI thread only).
+    private final IsoTpReassembler reassembler = new IsoTpReassembler();
 
     // --- bit change colours (UI thread only) ---
     private final ChangeTracker tracker = new ChangeTracker();
@@ -269,6 +273,13 @@ public class MainActivity extends Activity {
         FrameRow row;
         while ((row = pending.poll()) != null) {
             pendingCount.decrementAndGet();
+
+            // Overwrite mode: frames of diagnostic IDs (Mode 22 requests and answers) are joined
+            // into whole messages first, so you see all 57 bytes instead of just the last 8.
+            if (overwrite && reassembler.handles(row)) {
+                row = reassembler.process(row);
+                if (row == null) continue;   // still waiting for more frames of this message
+            }
             changed = true;
 
             // Compare with the previous frame of this ID and remember which bits changed.
@@ -314,6 +325,7 @@ public class MainActivity extends Activity {
         appendRows.clear();
         latestByKey.clear();
         tracker.clear();
+        reassembler.clear();
         lastChangeMs = 0;
         showRows();
     }
@@ -459,7 +471,12 @@ public class MainActivity extends Activity {
         StringBuilder text = new StringBuilder();
         text.append(connected ? "Connected" : "Not connected");
         text.append("  |  received ").append(totalFrames);
-        text.append(", passed filter ").append(acceptedFrames).append('\n');
+        text.append(", passed filter ").append(acceptedFrames);
+        if (reassembler.getAbortedMessages() > 0) {
+            // A frame of a multi-frame message never arrived, so that message was dropped.
+            text.append(", incomplete messages dropped ").append(reassembler.getAbortedMessages());
+        }
+        text.append('\n');
 
         synchronized (logLock) {
             if (logWriter != null) {
